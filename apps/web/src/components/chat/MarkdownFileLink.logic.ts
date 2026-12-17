@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, LocalHtmlFileLinkTarget } from "@t3tools/contracts";
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { type M, msg } from "gt-react";
 
@@ -60,4 +60,37 @@ export function shouldUseMarkdownFileBrowserPrimaryAction(input: {
   canOpenInPanel: boolean;
 }): boolean {
   return input.canOpenInBrowser && !input.canOpenInEditor && !input.canOpenInPanel;
+}
+
+const LOCAL_HTML_FILE_PATH_PATTERN = /(?:^|[\\/])[^\\/]+\.html?$/i;
+const TRAILING_LINE_HASH_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
+
+export function isLocalHtmlFilePath(path: string): boolean {
+  const normalizedPath = splitFilePathPosition(
+    path.trim().replace(TRAILING_LINE_HASH_PATTERN, ""),
+  ).path;
+  if (normalizedPath.length === 0 || /[\\/]$/.test(normalizedPath)) {
+    return false;
+  }
+  return LOCAL_HTML_FILE_PATH_PATTERN.test(normalizedPath);
+}
+
+export function shouldOpenLocalHtmlFileLinkInEditor(input: {
+  readonly preference: LocalHtmlFileLinkTarget;
+  readonly path: string;
+  readonly isDirectory: boolean;
+  readonly canOpenInEditor: boolean;
+  readonly event: Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
+}): boolean {
+  return (
+    input.preference === "editor" &&
+    input.canOpenInEditor &&
+    !input.isDirectory &&
+    input.event.button === 0 &&
+    !input.event.metaKey &&
+    !input.event.ctrlKey &&
+    !input.event.shiftKey &&
+    !input.event.altKey &&
+    isLocalHtmlFilePath(input.path)
+  );
 }

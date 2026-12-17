@@ -974,6 +974,15 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "local-html-file-link-target",
+    title: msg("Open local HTML files in"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("File links"),
+      msg("local html htm file link click preview preferred editor browser file explorer finder"),
+    ],
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",

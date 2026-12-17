@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -12,10 +13,12 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
+import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  remoteOpenMode: "local-exec" as "local-exec" | "ssh",
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -82,7 +85,8 @@ vi.mock(import("../state/entities"), async (original) => ({
 }));
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
-  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
+  useRemoteOpenResolution: () =>
+    ({ state: { mode: state.remoteOpenMode }, isResolved: true }) as never,
 }));
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
@@ -153,13 +157,16 @@ const serverConfig = {
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",
-  environment: { platform: { os: "linux" }, capabilities: {} },
+  environment: { platform: { os: "linux" }, capabilities: { serverBrowser: true } },
 };
 
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.remoteOpenMode = "local-exec";
   state.listeners.clear();
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  stack.defer(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -306,4 +313,120 @@ it("opens a remote environment's localhost link in the system browser through a 
     expect(state.openExternal).toHaveBeenCalledWith("http://localhost:45000/docs?x=1#top"),
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:3000/docs?x=1#top");
+});
+
+it("respects the local HTML file link preference for named links, chips, Windows paths, file URIs, and fallbacks", async () => {
+  using _setup = setup();
+  // Default keeps opening local HTML files in file preview.
+  await using defaultScreen = await renderMarkdown(
+    "[Summary](reports/summary.html) and `reports/Report.HTM`",
+  );
+  const defaultLinks = [...defaultScreen.container.querySelectorAll("a")];
+  expect(defaultLinks).toHaveLength(2);
+  await act(async () => defaultLinks[0]!.click());
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "reports/summary.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  // Opt-in runs the exact same action as right-click -> Open in editor while keeping integrated browser in the menu.
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    localHtmlFileLinkTarget: "editor",
+  });
+  await using editorScreen = await renderMarkdown(
+    [
+      "[Named HTML](reports/summary.html)",
+      "`reports/Q1-Report.HTM`",
+      "[reports/Q1 Report.htm](<reports/Q1 Report.htm>)",
+      "[Windows spaced](<C:\\Users\\demo\\My Reports\\Q1 Summary.HTML>)",
+      "[File URI](file:///C:/Users/demo/My%20Reports/Page.HtMl#section)",
+      "[HTML dir](src/site.html)",
+      "[Spec PDF](docs/spec.pdf)",
+      "[Web HTML](https://example.com/report.html)",
+    ].join("\n\n"),
+  );
+  const links = [...editorScreen.container.querySelectorAll("a")];
+  expect(links).toHaveLength(8);
+
+  // Named HTML link: click matches right-click -> Open in editor, and context menu keeps integrated browser.
+  await userEvent.click(links[0]!);
+  await vi.waitFor(() => expect(state.openEditor).toHaveBeenCalledTimes(1));
+  const clickCall = state.openEditor.mock.lastCall![0];
+  state.choose.mockResolvedValue("open");
+  await act(async () => {
+    links[0]!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+  });
+  expect(offeredActions()).toContain("open");
+  expect(offeredActions()).toContain("open-in-browser");
+  await vi.waitFor(() => expect(state.openEditor).toHaveBeenCalledTimes(2));
+  expect(state.openEditor.mock.lastCall![0]).toEqual(clickCall);
+
+  // File chips (inline code and labelled-with-path), Windows path with spaces, and file:// URI with mixed case all use openEditor.
+  for (const [index, expectedPath] of [
+    [1, "/work/reports/Q1-Report.HTM"],
+    [2, "/work/reports/Q1 Report.htm"],
+    [3, "C:/Users/demo/My Reports/Q1 Summary.HTML"],
+    [4, "C:/Users/demo/My Reports/Page.HtMl"],
+  ] as const) {
+    state.openEditor.mockClear();
+    await userEvent.click(links[index]!);
+    await vi.waitFor(() => expect(state.openEditor).toHaveBeenCalledTimes(1));
+    expect(state.openEditor.mock.lastCall![0]).toEqual({
+      environmentId: threadRef.environmentId,
+      input: {
+        cwd: expectedPath,
+        editor: "vscode",
+        projectRoot: "/work",
+      },
+    });
+  }
+
+  // Shift+click does not trigger the plain-click editor opt-in.
+  state.openEditor.mockClear();
+  state.openFile.mockClear();
+  await userEvent.click(links[0]!, { modifiers: ["Shift"] });
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "reports/summary.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  // Directory named *.html and PDF stay on normal preview behavior.
+  state.openFile.mockClear();
+  await userEvent.click(links[5]!);
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "src/site.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  state.openFile.mockClear();
+  await userEvent.click(links[6]!);
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/spec.pdf", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  // Ordinary web URL stays a normal external anchor, never routed to openEditor or openFile.
+  expect(links[7]!.getAttribute("href")).toBe("https://example.com/report.html");
+  expect(links[7]!.getAttribute("target")).toBe("_blank");
+  state.openFile.mockClear();
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  try {
+    await userEvent.click(links[7]!);
+  } finally {
+    window.removeEventListener("click", stopNavigation);
+  }
+  expect(state.openEditor).not.toHaveBeenCalled();
+  expect(state.openFile).not.toHaveBeenCalled();
+
+  // Permission revocation falls back to file preview instead of openEditor.
+  await setAllowed(false);
+  state.openFile.mockClear();
+  await userEvent.click(links[0]!);
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "reports/summary.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
+
+  // Remote environments (non-local-exec) also fall back to file preview.
+  await setAllowed(true);
+  state.remoteOpenMode = "ssh";
+  await using remoteScreen = await renderMarkdown("[Remote HTML](reports/summary.html)");
+  state.openFile.mockClear();
+  await userEvent.click(remoteScreen.anchor());
+  expect(state.openFile).toHaveBeenCalledWith(threadRef, "reports/summary.html", undefined);
+  expect(state.openEditor).not.toHaveBeenCalled();
 });
