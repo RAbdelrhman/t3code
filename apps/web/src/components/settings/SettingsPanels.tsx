@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
+  LocalHtmlFileLinkTarget,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
@@ -93,7 +94,7 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
-import { isMacPlatform } from "../../lib/utils";
+import { getLocalFileManagerName, isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProviders,
   useEnvironments,
@@ -596,6 +597,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
       : []),
+    ...(settings.localHtmlFileLinkTarget !== DEFAULT_UNIFIED_SETTINGS.localHtmlFileLinkTarget
+      ? [gt`Open local HTML files in`]
+      : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
       : []),
@@ -734,6 +738,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+      localHtmlFileLinkTarget: DEFAULT_UNIFIED_SETTINGS.localHtmlFileLinkTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
@@ -1484,6 +1489,7 @@ export function ChatSettingsPanel() {
                 onClick={() =>
                   updateSettings({
                     sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+                    localHtmlFileLinkTarget: DEFAULT_UNIFIED_SETTINGS.localHtmlFileLinkTarget,
                   })
                 }
               />
@@ -1518,6 +1524,10 @@ export function ChatSettingsPanel() {
             </Select>
           }
         />
+      </SettingsSection>
+
+      <SettingsSection id="file-links" title={gt`File links`}>
+        <LocalHtmlFileLinkTargetRow />
       </SettingsSection>
 
       <SettingsSection id="opening-threads" title={gt`Opening threads`}>
@@ -1559,6 +1569,68 @@ export function ChatSettingsPanel() {
         <ScreenReaderWindowTitleRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+const LOCAL_HTML_FILE_LINK_TARGET_LABELS: Record<LocalHtmlFileLinkTarget, string> = {
+  preview: msg("File preview"),
+  editor: msg("Preferred editor"),
+};
+
+const isLocalHtmlFileLinkTarget = Schema.is(LocalHtmlFileLinkTarget);
+
+function LocalHtmlFileLinkTargetRow() {
+  const messages = useMessages();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const fileManager = getLocalFileManagerName(navigator.platform, messages);
+  return (
+    <SettingsRow
+      {...setting("local-html-file-link-target")}
+      devicePreference
+      description={gt`How a plain click opens local .html and .htm file links in chat. Preferred editor runs the same action as right-click → Open in editor (your chosen editor, or the system default app such as your browser when ${{ fileManager }} is selected). Right-click still offers Open in integrated browser.`}
+      resetAction={
+        settings.localHtmlFileLinkTarget !== DEFAULT_UNIFIED_SETTINGS.localHtmlFileLinkTarget ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset where local HTML files open to default`}
+            onClick={() =>
+              updateSettings({
+                localHtmlFileLinkTarget: DEFAULT_UNIFIED_SETTINGS.localHtmlFileLinkTarget,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={settings.localHtmlFileLinkTarget}
+          onValueChange={(value) => {
+            if (isLocalHtmlFileLinkTarget(value)) {
+              updateSettings({ localHtmlFileLinkTarget: value });
+            }
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-40"
+            aria-label={gt`Open local HTML files in`}
+          >
+            <SelectValue>
+              {messages(LOCAL_HTML_FILE_LINK_TARGET_LABELS[settings.localHtmlFileLinkTarget])}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {LocalHtmlFileLinkTarget.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {messages(LOCAL_HTML_FILE_LINK_TARGET_LABELS[value])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

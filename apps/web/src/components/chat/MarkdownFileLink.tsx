@@ -24,9 +24,11 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger, useSharedTooltip, withSharedTooltip } from "../ui/shared-tooltip";
 import { MarkdownLinkContext } from "./ChatMarkdownMedia";
 import { FileTagChipContent } from "./FileTagChip";
+import { getClientSettings } from "../../hooks/useSettings";
 import {
   hasMarkdownFilePrimaryAction,
   markdownFileCopyMenuItems,
+  shouldOpenLocalHtmlFileLinkInEditor,
   shouldUseMarkdownFileBrowserPrimaryAction,
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
@@ -360,6 +362,18 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     event.preventDefault();
     event.stopPropagation();
     if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
+      handleOpenInEditor();
+      return;
+    }
+    if (
+      shouldOpenLocalHtmlFileLinkInEditor({
+        preference: getClientSettings().localHtmlFileLinkTarget,
+        path: iconPath,
+        isDirectory,
+        canOpenInEditor,
+        event,
+      })
+    ) {
       handleOpenInEditor();
       return;
     }
